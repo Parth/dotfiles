@@ -1,0 +1,75 @@
+set nocompatible
+set noexrc
+
+" Editing
+set autochdir
+set autoindent expandtab shiftround shiftwidth=4 softtabstop=4 tabstop=8
+set backspace=indent,eol,start
+set encoding=utf-8
+set fileformats=unix,dos,mac
+set formatoptions=rqn
+let &formatlistpat = '^\s*\%(\d\+[.):]\|[-*+]\)\s\+'
+set hidden
+set history=9999
+set iskeyword+=_,$,@,%,#
+set textwidth=80
+set timeoutlen=300
+set viminfo+=!
+set whichwrap=b,s,h,l,<,>,~,[,]
+if has('clipboard')
+    set clipboard+=unnamed
+endif
+
+" Search and completion
+set ignorecase smartcase incsearch nohlsearch
+set wildmenu wildmode=list:longest
+set wildignore=*.dll,*.o,*.obj,*.bak,*.exe,*.pyc,*.jpg,*.gif,*.png
+
+" Display
+set background=light
+set laststatus=2 lazyredraw
+set list listchars=tab:>-,trail:-
+set mouse=a
+set noerrorbells novisualbell
+set nomore nostartofline
+set nowrap number numberwidth=5
+set ruler showcmd showmatch matchtime=5
+set scrolloff=10 sidescrolloff=10
+set shortmess=aOstT
+set statusline=%F[%{&ff}]%y[%p%%][%04l,%04v]
+set tabpagemax=100
+
+let g:tex_flavor = 'latex'
+augroup dotfiles_tex
+    autocmd!
+    autocmd FileType tex,plaintex setlocal wrap linebreak nolist
+augroup END
+
+let s:config_dir = fnamemodify(resolve(expand('<sfile>:p')), ':h')
+execute 'source ' . fnameescape(s:config_dir . '/plugins.vim')
+
+function! s:project_files() abort
+    if exists(':Files') != 2
+        echo 'Run :PlugInstall to enable project file search.'
+        return
+    endif
+
+    let l:root = executable('git') ? system('git rev-parse --show-toplevel 2>/dev/null') : ''
+    if empty(l:root) || v:shell_error
+        Files
+        return
+    endif
+    let l:root = substitute(l:root, '\n$', '', '')
+    call fzf#vim#files('', fzf#vim#with_preview({'dir': l:root}), 0)
+endfunction
+
+command! ProjectFiles call <SID>project_files()
+nnoremap ; :ProjectFiles<CR>
+nnoremap <C-e> :A<CR>
+nnoremap <C-o> :NERDTreeToggle<CR>
+nnoremap <C-g> :Rg<CR>
+
+let s:local_vimrc = expand('~/.vimrc.local')
+if filereadable(s:local_vimrc)
+    execute 'source ' . fnameescape(s:local_vimrc)
+endif

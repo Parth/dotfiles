@@ -1,114 +1,123 @@
-#!/bin/bash
-prompt_install() {
-    echo -n "$1 is not installed. Would you like to install it? (y/n) " >&2
-    old_stty_cfg=$(stty -g)
-    stty raw -echo
-    answer=$( while ! head -c 1 | grep -i '[ny]' ;do true ;done )
-    stty $old_stty_cfg && echo
-    if echo "$answer" | grep -iq "^y" ;then
-            # This could def use community support
-            if [ -x "$(command -v apt-get)" ]; then
-                    sudo apt-get install $1 -y
+#!/bin/sh
+set -eu
 
-            elif [ -x "$(command -v brew)" ]; then
-                    brew install $1
+usage() {
+    cat <<'HELP'
+Usage: ./deploy.sh [--dry-run] [--links-only] [--tmux]
 
-            elif [ -x "$(command -v pkg)" ]; then
-                    sudo pkg install $1
+Install Vim and Zsh settings, vim-plug plugins, and Oh My Zsh.
+  --dry-run     Show the changes without writing files or using the network.
+  --links-only  Link the settings without downloading plugins.
+  --tmux        Also link the tmux settings.
+HELP
+}
 
-            elif [ -x "$(command -v pacman)" ]; then
-                    sudo pacman -S $1
+dry_run=false
+links_only=false
+with_tmux=false
 
-            else
-                    echo "I'm not sure what your package manager is! Please install $1 on your own and run this deploy script again. Tests for package managers are in the deploy script you just ran starting at line 13. Feel free to make a pull request at https://github.com/parth/dotfiles :)" 
-            fi 
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run) dry_run=true ;;
+        --links-only) links_only=true ;;
+        --tmux) with_tmux=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) printf 'Unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+: "${HOME:?Set HOME before running deploy.sh}"
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+zsh_dir=${ZDOTDIR:-"$HOME"}
+data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}
+oh_my_zsh=zsh/plugins/oh-my-zsh
+backup_dir=
+
+path_exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+install_link() {
+    source_file=$1
+    target_file=$2
+    saved_file=
+
+    if [ -L "$target_file" ] && [ "$(readlink "$target_file")" = "$source_file" ]; then
+        printf 'Already linked: %s\n' "$target_file"
+        return
+    fi
+
+    if "$dry_run"; then
+        if path_exists "$target_file"; then
+            printf 'Would back up: %s\n' "$target_file"
+        fi
+        printf 'Would link: %s -> %s\n' "$target_file" "$source_file"
+        return
+    fi
+
+    if path_exists "$target_file"; then
+        if [ -z "$backup_dir" ]; then
+            backup_dir=$(mktemp -d "$HOME/.dotfiles-backup.XXXXXXXX")
+        fi
+        saved_file=$backup_dir/${target_file##*/}
+        mv -- "$target_file" "$saved_file"
+        printf 'Backed up: %s\n' "$saved_file"
+    fi
+
+    if ln -s -- "$source_file" "$target_file"; then
+        printf 'Linked: %s -> %s\n' "$target_file" "$source_file"
+    else
+        if [ -n "$saved_file" ] && ! path_exists "$target_file"; then
+            mv -- "$saved_file" "$target_file"
+        fi
+        return 1
     fi
 }
 
-check_for_software() {
-    echo "Checking to see if $1 is installed"
-    if ! [ -x "$(command -v $1)" ]; then
-            prompt_install $1
+install_plugins() {
+    if "$dry_run"; then
+        printf 'Would set up Oh My Zsh submodule: %s/%s\n' "$repo_dir" "$oh_my_zsh"
+        printf 'Would install Vim plugins: %s\n' "$data_dir/vim/plugged"
     else
-            echo "$1 is installed."
+        git -C "$repo_dir" submodule sync -- "$oh_my_zsh" || return 1
+        git -C "$repo_dir" submodule update --init --checkout -- "$oh_my_zsh" || return 1
+        printf 'Installing Vim plugins: %s\n' "$data_dir/vim/plugged"
+        vim -Nu NONE -i NONE -n -es -S "$repo_dir/vim/install-plugins.vim"
     fi
 }
 
-check_default_shell() {
-    if [ -z "${SHELL##*zsh*}" ] ;then
-                    echo "Default shell is zsh."
-    else
-            echo -n "Default shell is not zsh. Do you want to chsh -s \$(which zsh)? (y/n)"
-            old_stty_cfg=$(stty -g)
-            stty raw -echo
-            answer=$( while ! head -c 1 | grep -i '[ny]' ;do true ;done )
-            stty $old_stty_cfg && echo
-            if echo "$answer" | grep -iq "^y" ;then
-                    chsh -s $(which zsh)
-            else
-                    echo "Warning: Your configuration won't work properly. If you exec zsh, it'll exec tmux which will exec your default shell which isn't zsh."
+if ! "$dry_run"; then
+    if ! "$links_only"; then
+        for program in git vim zsh; do
+            if ! command -v "$program" >/dev/null 2>&1; then
+                printf 'Install %s and rerun ./deploy.sh.\n' "$program" >&2
+                exit 1
             fi
+        done
     fi
-}
 
-echo "We're going to do the following:"
-echo "1. Grab dependencies"
-echo "2. Check to make sure you have zsh, vim, and tmux installed"
-echo "3. We'll help you install them if you don't"
-echo "4. We're going to check to see if your default shell is zsh"
-echo "5. We'll try to change it if it's not" 
-
-echo "Let's get started? (y/n)"
-old_stty_cfg=$(stty -g)
-stty raw -echo
-answer=$( while ! head -c 1 | grep -i '[ny]' ;do true ;done )
-stty $old_stty_cfg
-if echo "$answer" | grep -iq "^y" ;then
-        echo 
-else
-        echo "Quitting, nothing was changed."
-        exit 0
+    lock_dir=$HOME/.dotfiles-install.lock
+    if ! mkdir -- "$lock_dir"; then
+        printf 'Could not start the install using lock directory %s.\n' "$lock_dir" >&2
+        exit 1
+    fi
+    trap 'rmdir -- "$lock_dir"' 0
+    trap 'exit 1' HUP INT TERM
 fi
 
-git submodule update --init --recursive
-check_for_software zsh
-echo 
-check_for_software vim
-echo
-check_for_software tmux
-echo
-check_default_shell
-
-echo
-echo -n "Would you like to backup your current dotfiles? (y/n) "
-old_stty_cfg=$(stty -g)
-stty raw -echo
-answer=$( while ! head -c 1 | grep -i '[ny]' ;do true ;done )
-stty $old_stty_cfg
-if echo "$answer" | grep -iq "^y" ;then
-        mv ~/.zshrc ~/.zshrc.old
-        mv ~/.tmux.conf ~/.tmux.conf.old
-        mv ~/.vimrc ~/.vimrc.old
-        mv ~/.vim ~/.vim.old
-        mv ~/.zsh ~/.zsh.old
-else
-        echo -e "\nNot backing up old dotfiles."
+if ! "$links_only"; then
+    if ! install_plugins; then
+        printf 'Plugin setup failed. Fix the issue and rerun ./deploy.sh.\n' >&2
+        exit 1
+    fi
 fi
 
-# Link zsh related files
-rm -rf ~/.zsh ~/.zshrc
-ln -s ${PWD}/zsh/zshrc.sh ~/.zshrc
-ln -s ${PWD}/zsh ~/.zsh
-
-# Link vim related files
-rm -rf ~/.vimrc ~/.vim
-ln -s ${PWD}/vim/vimrc.vim ~/.vimrc
-ln -s ${PWD}/vim ~/.vim
-
-# Link tmux related files
-rm -rf ~/.tmux.conf
-ln -s ${PWD}/tmux/tmux.conf ~/.tmux.conf
-
-echo
-echo "Please log out and log back in for default shell to be initialized."
-echo "VIM Setup: Enter vim and execute the :PlugInstall commmand"
+if ! "$dry_run"; then
+    mkdir -p -- "$zsh_dir"
+fi
+install_link "$repo_dir/vim/vimrc" "$HOME/.vimrc"
+install_link "$repo_dir/zsh/.zshrc" "$zsh_dir/.zshrc"
+if "$with_tmux"; then
+    install_link "$repo_dir/tmux/tmux.conf" "$HOME/.tmux.conf"
+fi
