@@ -36,9 +36,3 @@ For a quick check, run `zsh` and open Vim. System packages and the login shell a
 | `Ctrl-g` | Search file contents with ripgrep. |
 | `Ctrl-o` | Toggle NERDTree. |
 | `Ctrl-e` | Switch between C/C++ source and header files. |
-
-## Update or restore
-
-After pulling updates, run `git submodule update --init --checkout` to match the Oh My Zsh version in the repo. Use `:PlugUpdate` in Vim to update the Vim plugins.
-
-If an existing file, directory, or link is in the way, the installer moves it into a new `~/.dotfiles-backup.*` folder and prints its path. To restore it, remove the new link and move the saved entry back to its original location. Earlier installs may also have linked `~/.vim` and `~/.zsh` to the old checkout. The new installer only manages the startup files listed above. Copy any old machine settings you still need into the local override files.
